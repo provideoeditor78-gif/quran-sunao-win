@@ -49,6 +49,33 @@ function alarm(){
   const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.frequency.value=440;o.start();o.stop(c.currentTime+.35);o.onended=()=>c.close();
   document.body.style.background="#b3261e";setTimeout(()=>document.body.style.background="",800);
 }
+// laptop mic: chuna hua device istemal karo, aur dheemi awaaz ko tez karo
+const md=navigator.mediaDevices,gum=md.getUserMedia.bind(md),phone=/Android/.test(navigator.userAgent);
+md.getUserMedia=c=>{const id=$("dev").value;return gum({...c,audio:{...c.audio,...(!phone&&{autoGainControl:true}),...(id&&{deviceId:{exact:id}})}});};
+async function devices(){
+  const list=(await md.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId&&d.deviceId!=="default");
+  let saved="";try{saved=localStorage.getItem("mic")||""}catch{}
+  $("dev").replaceChildren(new Option("Default mic",""),...list.map((d,i)=>new Option(d.label||"Mic "+(i+1),d.deviceId)));
+  if(list.some(d=>d.deviceId===saved))$("dev").value=saved;
+}
+async function test(){
+  if(running){$("msg").textContent="Pehle Rokein dabayein.";return;}
+  let st,c;$("test").disabled=$("go").disabled=true;
+  try{
+    st=await md.getUserMedia({audio:{}});await devices();
+    c=new AudioContext();await c.resume();
+    const an=c.createAnalyser(),buf=new Float32Array(an.fftSize);c.createMediaStreamSource(st).connect(an);
+    const name=st.getAudioTracks()[0].label;$("msg").textContent=`Bolein… (${name})`;
+    let peak=0;
+    for(let i=0;i<50;i++){
+      await new Promise(r=>setTimeout(r,100));an.getFloatTimeDomainData(buf);
+      const v=Math.max(...buf.map(Math.abs));peak=Math.max(peak,v);$("level").value=Math.min(1,v*3);
+    }
+    $("msg").textContent=peak<.001?`Bilkul awaaz nahi aayi (${name}). Mic mute check karein ya doosra mic chunein.`:peak<.05?`Awaaz bohot dheemi hai (${name}). Windows mein mic volume barhayein.`:`Mic theek chal raha hai (${name}).`;
+  }catch(e){$("msg").textContent=`Mic nahi khula (${e.name}). Windows Settings > Privacy > Microphone on karein, aur dekhein mic laga hua hai.`;}
+  st?.getTracks().forEach(t=>t.stop());c?.close();
+  $("level").value=0;$("test").disabled=false;$("go").disabled=!engine;
+}
 const read=()=>{try{return JSON.parse(localStorage.getItem("ghaltiyan"))||{}}catch{return {}}};
 function log(x,w){
   const d=read(),k=`${x.s}:${x.a}:${w}`;
@@ -153,4 +180,6 @@ $("ok").onclick=async()=>{
 };
 $("vib").onclick=alarm;document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)halt();});
 $("dl").onclick=download;$("del").onclick=remove;$("rec").onclick=record;
+$("test").onclick=test;$("dev").onchange=()=>{try{localStorage.setItem("mic",$("dev").value)}catch{}};
+devices().catch(()=>{});md.ondevicechange=()=>devices().catch(()=>{});
 init().catch(e=>$("msg").textContent="Load nahi hua: "+e.message);
