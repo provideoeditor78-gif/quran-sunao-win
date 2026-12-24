@@ -11,6 +11,6 @@ jobs:
       - run: npm run assets
       - run: npm run build
       - run: npm install --no-save electron@37.2.0 electron-builder@25.1.8
-      - run: npx electron-builder --win portable --publish never -c.electronVersion=37.2.0
+      - run: npx electron-builder --win portable --publish never "-c.electronVersion=37.2.0"
       - uses: actions/upload-artifact@v4
         with: {name: quran-sunao-windows-exe, path: release/*.exe}
