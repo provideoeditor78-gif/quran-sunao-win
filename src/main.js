@@ -17,8 +17,8 @@ async function download(){
       if(cancel)throw new Error("Aap ne rok diya.");
       if(!await c.match(audioKey(x))){
         let r;
-        for(let t=0;t<3&&r?.status!==200;t++)r=await CapacitorHttp.get({url:"https://everyayah.com/data/Husary_64kbps/"+audioKey(x).slice(6),responseType:"blob",connectTimeout:15000,readTimeout:30000}).catch(()=>null);
-        if(!goodAudio(r))throw new Error("File sahi nahi mili.");
+        for(let t=0;t<3&&r?.status!==200;t++)r=await CapacitorHttp.get({url:(/Android/.test(navigator.userAgent)?"https://everyayah.com/data/Husary_64kbps/":location.origin+"/husary/")+audioKey(x).slice(6),responseType:"blob",connectTimeout:15000,readTimeout:30000}).catch(()=>null);
+        if(!goodAudio(r))throw new Error(`File sahi nahi mili: ${audioKey(x).slice(6)}, ${r?"code "+r.status:"internet jawab nahi"}.`);
         await c.put(audioKey(x),new Response("data:audio/mpeg;base64,"+r.data));
       }
       $("msg").textContent=`Awaaz download: ${n+1}/${all.length}`;
@@ -28,8 +28,8 @@ async function download(){
 }
 async function play(x){
   const r=await (await caches.open("qari")).match(audioKey(x));
-  if(!r){$("msg").textContent+=" (Is para ki awaaz download nahi hui.)";return;}
-  const a=new Audio(await r.text());
+  if(!r&&/Android/.test(navigator.userAgent)){$("msg").textContent+=" (Is para ki awaaz download nahi hui.)";return;}
+  const a=new Audio(r?await r.text():"/husary/"+audioKey(x).slice(6));
   await new Promise(done=>{a.onended=a.onerror=done;a.play().catch(done);});
 }
 async function remove(){
@@ -84,7 +84,11 @@ function log(x,w){
 }
 function record(){
   const rows=Object.entries(read()).sort((a,b)=>b[1].n-a[1].n);
-  $("log").replaceChildren(...(rows.length?rows.map(([k,v])=>`${v.word}: ${v.n} dafa (surah:ayat:lafz ${k})`):["Abhi koi ghalti record nahi."]).map(t=>Object.assign(document.createElement("p"),{textContent:t})));
+  $("log").replaceChildren(...(rows.length?rows.map(([k,v])=>`${v.word}: ${v.n} dafa (surah:ayat:lafz ${k})`):["Abhi koi ghalti record nahi."]).map((t,i)=>{
+    const el=document.createElement(rows.length?"button":"p");el.textContent=t;
+    if(rows.length)el.onclick=()=>jump(...rows[i][0].split(":").slice(0,2).map(Number));
+    return el;
+  }));
   $("log").hidden=!$("log").hidden;
 }
 const $=id=>document.getElementById(id);
@@ -97,6 +101,7 @@ const span=(s,a,i)=>document.getElementById(`${s}:${a}:${i+1}`);
 async function init(){
   ayahs=(await (await fetch(base+"reference/ref-v3.json")).json()).ayahs;
   engine=await createTilawa({assetBase:base,tier:"lite"});
+  restore();
   $("go").disabled=false;$("go").textContent="Sunana shuru karein";
 }
 function segments(p){
@@ -109,8 +114,37 @@ function segments(p){
   }
   return out;
 }
+// jagah yaad rakhna aur kisi bhi ayat se shuru karna
+function fill(value){
+  $("start").replaceChildren(...segments(+$("para").value).flatMap((g,i)=>g.map((x,j)=>new Option(`Surah ${x.s}, ayat ${x.a} se`,`${i}:${j}`))));
+  if(value)$("start").value=value;
+}
+function mark(value){
+  $("start").value=value;
+  try{localStorage.setItem("jagah",JSON.stringify({p:$("para").value,v:value}))}catch{}
+}
+function restore(){
+  let j;try{j=JSON.parse(localStorage.getItem("jagah"))}catch{}
+  if(j)$("para").value=j.p;
+  fill(j?.v);draw();
+}
+function jump(s,a){
+  if(running){$("msg").textContent="Pehle Rokein dabayein.";return;}
+  const p=P.findLastIndex(([x,y])=>x<s||(x===s&&y<=a));
+  $("para").value=p;
+  const all=segments(p),i=all.findIndex(g=>g[0].s===s),n=all[i].findIndex(x=>x.a===a);
+  fill();mark(`${i}:${n}`);list=all;seg=i;draw();
+  span(s,a,0)?.scrollIntoView({block:"center"});
+}
+// poora para ek saath dikhao; kisi ayat par click = wahan se shuru
 function draw(){
-  $("text").innerHTML=list[seg].map(x=>x.w.map((w,i)=>`<span id="${x.s}:${x.a}:${i+1}">${w}</span>`).join(" ")+` ﴿${x.a}﴾`).join(" ");
+  $("text").innerHTML=segments(+$("para").value).map((g,i)=>`<h4>Surah ${g[0].s}</h4>`+g.map((x,j)=>`<b data-v="${i}:${j}">${x.w.map((w,n)=>`<span id="${x.s}:${x.a}:${n+1}">${w}</span>`).join(" ")} ﴿${x.a}﴾</b>`).join(" ")).join("");
+  pick();
+}
+function pick(){
+  $("text").querySelector(".sel")?.classList.remove("sel");
+  const el=$("text").querySelector(`[data-v="${$("start").value}"]`);
+  el?.classList.add("sel");el?.scrollIntoView({block:"center"});
 }
 let gen=0;
 async function stop(){gen++;unsub?.();const m=mic;mic=null;await m?.stop();}
@@ -131,8 +165,9 @@ async function start(){
       const r=step(at,now);
       if(r.missed!==null){const missed=flat[r.missed];await wrong(missed,missed.ayah<l.ayah?"skipped_passage":"omitted_word");return;}
       at=r.at;
-      for(;painted<=now;painted++){const w=flat[painted];const el=span(w.surah,w.ayah,w.word-1);if(el)el.style.color="#8fe3b0";}
+      for(;painted<=now;painted++){const w=flat[painted];const el=span(w.surah,w.ayah,w.word-1);if(el)el.style.color="#0a7a45";}
       if(now>=0)span(l.surah,l.ayah,l.word-1)?.scrollIntoView({block:"nearest"});
+      mark(`${seg}:${g.findIndex(x=>x.a===l.ayah)}`);
       if(l.ayah===last.a&&l.word===last.w.length)await next();
     }else if(e.type==="checker"&&(e.state==="confirmed"||e.due))await wrong(e.location,e.errorClass);
   });
@@ -164,13 +199,13 @@ async function wrong(l,kind){
 }
 async function next(){
   busy=true;await stop();$("fix").hidden=$("ok").hidden=true;from=0;
-  if(++seg<list.length){draw();busy=false;await start();}
-  else{running=false;busy=false;awake(false);$("msg").textContent="Masha Allah, para mukammal.";$("go").textContent="Sunana shuru karein";}
+  if(++seg<list.length){mark(`${seg}:0`);pick();busy=false;await start();}
+  else{mark("0:0");running=false;busy=false;awake(false);$("msg").textContent="Masha Allah, para mukammal.";$("go").textContent="Sunana shuru karein";}
 }
 $("go").onclick=async()=>{
   try{
     if(running){running=false;awake(false);await stop();$("go").textContent="Sunana shuru karein";return;}
-    list=segments(+$("para").value);seg=from=0;tries={};running=true;draw();awake(true);
+    list=segments(+$("para").value);[seg,from]=$("start").value.split(":").map(Number);tries={};running=true;draw();awake(true);
     $("go").textContent="Rokein";$("msg").textContent="Parhein…";await start();
   }catch(e){running=false;$("msg").textContent="Mic nahi chala: "+e.message;}
 };
@@ -179,6 +214,9 @@ $("ok").onclick=async()=>{
   if(from+1<list[seg].length){from++;busy=false;await start();}else await next();
 };
 $("vib").onclick=alarm;document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)halt();});
+$("para").onchange=()=>{if(running)$("go").onclick();fill();draw();};
+$("start").onchange=()=>{if(running)$("go").onclick();pick();};
+$("text").onclick=e=>{const el=e.target.closest("[data-v]");if(el&&!running){mark(el.dataset.v);pick();}};$("hifz").onchange=()=>$("text").classList.toggle("hide",$("hifz").checked);
 $("dl").onclick=download;$("del").onclick=remove;$("rec").onclick=record;
 $("test").onclick=test;$("dev").onchange=()=>{try{localStorage.setItem("mic",$("dev").value)}catch{}};
 devices().catch(()=>{});md.ondevicechange=()=>devices().catch(()=>{});
