@@ -1,0 +1,16 @@
+name: Windows EXE
+on: [push, workflow_dispatch]
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm install
+      - run: npm run assets
+      - run: npm run build
+      - run: npm install --no-save electron@37.2.0 electron-builder@25.1.8
+      - run: npx electron-builder --win portable --publish never -c.electronVersion=37.2.0
+      - uses: actions/upload-artifact@v4
+        with: {name: quran-sunao-windows-exe, path: release/*.exe}
