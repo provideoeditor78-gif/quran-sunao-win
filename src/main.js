@@ -1,0 +1,156 @@
+import {createTilawa} from "@tilawa/core/web";
+import {CapacitorHttp} from "@capacitor/core";
+import {KeepAwake} from "@capacitor-community/keep-awake";
+import "@fontsource/amiri-quran";
+import {P} from "./paras.js";
+import {step,goodAudio} from "./logic.js";
+const awake=on=>(on?KeepAwake.keepAwake():KeepAwake.allowSleep()).catch(()=>{});
+const audioKey=x=>"/qari/"+String(x.s).padStart(3,"0")+String(x.a).padStart(3,"0")+".mp3";
+let cancel=false,loading=false;
+async function download(){
+  if(loading){cancel=true;return;}
+  loading=true;cancel=false;const label=$("dl").textContent;
+  const c=await caches.open("qari"),all=segments(+$("para").value).flat();
+  $("dl").textContent="Download rokein";$("del").disabled=true;
+  try{
+    for(const [n,x] of all.entries()){
+      if(cancel)throw new Error("Aap ne rok diya.");
+      if(!await c.match(audioKey(x))){
+        let r;
+        for(let t=0;t<3&&r?.status!==200;t++)r=await CapacitorHttp.get({url:"https://everyayah.com/data/Husary_64kbps/"+audioKey(x).slice(6),responseType:"blob",connectTimeout:15000,readTimeout:30000}).catch(()=>null);
+        if(!goodAudio(r))throw new Error("File sahi nahi mili.");
+        await c.put(audioKey(x),new Response("data:audio/mpeg;base64,"+r.data));
+      }
+      $("msg").textContent=`Awaaz download: ${n+1}/${all.length}`;
+    }
+  }catch(e){$("msg").textContent="Download ruk gaya, dobara dabayein. "+e.message;}
+  loading=false;$("dl").textContent=label;$("del").disabled=false;
+}
+async function play(x){
+  const r=await (await caches.open("qari")).match(audioKey(x));
+  if(!r){$("msg").textContent+=" (Is para ki awaaz download nahi hui.)";return;}
+  const a=new Audio(await r.text());
+  await new Promise(done=>{a.onended=a.onerror=done;a.play().catch(done);});
+}
+async function remove(){
+  if(!confirm("Is para ki awaaz delete karein?"))return;
+  const c=await caches.open("qari");
+  let n=0;
+  for(const x of segments(+$("para").value).flat())if(await c.delete(audioKey(x)))n++;
+  $("msg").textContent=n?`Awaaz delete ho gayi (${n} aayaat).`:"Is para ki awaaz mojood nahi.";
+}
+async function halt(e){
+  running=false;busy=false;awake(false);await stop().catch(()=>{});
+  $("go").textContent="Sunana shuru karein";$("level").value=0;
+  $("msg").textContent=e?"Mic ruk gaya: "+(e.reason==="denied"?"Settings mein mic ki ijazat dein.":e.message):"Ruk gaya.";
+}
+function alarm(){
+  if(/Android/.test(navigator.userAgent))return navigator.vibrate(600);
+  const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.frequency.value=440;o.start();o.stop(c.currentTime+.35);o.onended=()=>c.close();
+  document.body.style.background="#b3261e";setTimeout(()=>document.body.style.background="",800);
+}
+const read=()=>{try{return JSON.parse(localStorage.getItem("ghaltiyan"))||{}}catch{return {}}};
+function log(x,w){
+  const d=read(),k=`${x.s}:${x.a}:${w}`;
+  d[k]={word:x.w[w-1],n:(d[k]?.n||0)+1};
+  try{localStorage.setItem("ghaltiyan",JSON.stringify(d))}catch{}
+}
+function record(){
+  const rows=Object.entries(read()).sort((a,b)=>b[1].n-a[1].n);
+  $("log").replaceChildren(...(rows.length?rows.map(([k,v])=>`${v.word}: ${v.n} dafa (surah:ayat:lafz ${k})`):["Abhi koi ghalti record nahi."]).map(t=>Object.assign(document.createElement("p"),{textContent:t})));
+  $("log").hidden=!$("log").hidden;
+}
+const $=id=>document.getElementById(id);
+for(let i=1;i<=30;i++)$("para").add(new Option("Para "+i,i-1));
+const base=location.origin+"/tilawa/";
+let ayahs,engine,list,seg=0,from=0,mic,unsub,busy=false,running=false,tries={},target=null;
+const key=l=>`${l.surah}:${l.ayah}:${l.word}`;
+const span=(s,a,i)=>document.getElementById(`${s}:${a}:${i+1}`);
+
+async function init(){
+  ayahs=(await (await fetch(base+"reference/ref-v3.json")).json()).ayahs;
+  engine=await createTilawa({assetBase:base,tier:"lite"});
+  $("go").disabled=false;$("go").textContent="Sunana shuru karein";
+}
+function segments(p){
+  const [s,a]=P[p],end=P[p+1]||[115,1],out=[];
+  for(const x of ayahs){
+    if(x.s<s||(x.s===s&&x.a<a))continue;
+    if(x.s>end[0]||(x.s===end[0]&&x.a>=end[1]))break;
+    if(out.at(-1)?.[0].s!==x.s)out.push([]);
+    out.at(-1).push(x);
+  }
+  return out;
+}
+function draw(){
+  $("text").innerHTML=list[seg].map(x=>x.w.map((w,i)=>`<span id="${x.s}:${x.a}:${i+1}">${w}</span>`).join(" ")+` ﴿${x.a}﴾`).join(" ");
+}
+let gen=0;
+async function stop(){gen++;unsub?.();const m=mic;mic=null;await m?.stop();}
+async function start(){
+  const g=list[seg],last=g.at(-1);
+  // own skip check: heard position jumping 3+ words past the last one
+  const flat=g.flatMap(x=>x.w.map((_,i)=>({surah:x.s,ayah:x.a,word:i+1})));
+  let at=flat.findIndex(w=>w.ayah===g[from].a)-1;
+  let painted=Math.max(0,at+1);
+  const session=engine.startMemorization({surah:g[0].s,fromAyah:g[from].a,toAyah:last.a},{confirm:{after:"next-word"},pronunciation:$("zz").checked&&{classes:["short_vowel","missing_shadda"]}});
+  unsub=session.subscribe(async e=>{
+    if(busy)return;
+    if(e.type==="position"&&e.observed[0]){
+      const l=e.observed[0].word;
+      if(l.surah!==g[0].s)return;
+      const now=flat.findIndex(w=>w.ayah===l.ayah&&w.word===l.word);
+      $("heard").textContent=`App ne suna: ayat ${l.ayah}, lafz ${l.word}`;
+      const r=step(at,now);
+      if(r.missed!==null){const missed=flat[r.missed];await wrong(missed,missed.ayah<l.ayah?"skipped_passage":"omitted_word");return;}
+      at=r.at;
+      for(;painted<=now;painted++){const w=flat[painted];const el=span(w.surah,w.ayah,w.word-1);if(el)el.style.color="#8fe3b0";}
+      if(now>=0)span(l.surah,l.ayah,l.word-1)?.scrollIntoView({block:"nearest"});
+      if(l.ayah===last.a&&l.word===last.w.length)await next();
+    }else if(e.type==="checker"&&(e.state==="confirmed"||e.due))await wrong(e.location,e.errorClass);
+  });
+  let heardAt=0;
+  session.onAudio(pcm=>{if(Date.now()-heardAt<500)return;heardAt=Date.now();$("level").value=Math.min(1,Math.max(...pcm.map(Math.abs))*3);});
+  const mine=gen,m=await engine.listen(session);
+  if(mine!==gen){await m.stop();return;}
+  mic=m;
+}
+async function wrong(l,kind){
+  const i=list[seg].findIndex(x=>x.a===l.ayah); if(i<0)return;
+  busy=true;target=key(l);from=i;tries[target]=(tries[target]||0)+1;
+  alarm();
+  log(list[seg][i],l.word);
+  navigator.vibrate(tries[target]>1?[300,150,300]:400);
+  await stop();
+  if(tries[target]>1){
+    const x=list[seg][i];
+    $("fix").innerHTML=x.w.map((w,n)=>n+1===l.word?`<mark>${w}</mark>`:w).join(" ");$("fix").hidden=false;
+    span(x.s,x.a,l.word-1)?.classList.add("bad");
+    $("msg").textContent="Sahi lafz highlight hai. Ayat dobara parhein.";
+  }else $("msg").textContent="Ghalti hui. Yeh ayat dobara parhein.";
+  if(kind==="omitted_word")$("msg").textContent+=" (Lafz chhoot gaya.)";
+  if(kind==="skipped_passage")$("msg").textContent+=" (Ayat ya hissa chhoot gaya.)";
+  if(kind==="short_vowel"||kind==="missing_shadda")$("msg").textContent+=" (Zabar, zer, pesh ya shadd check karein.)";
+  if(tries[target]>1)await play(list[seg][i]);
+  $("ok").hidden=false;
+  busy=false; if(running)await start().catch(halt);
+}
+async function next(){
+  busy=true;await stop();$("fix").hidden=$("ok").hidden=true;from=0;
+  if(++seg<list.length){draw();busy=false;await start();}
+  else{running=false;busy=false;awake(false);$("msg").textContent="Masha Allah, para mukammal.";$("go").textContent="Sunana shuru karein";}
+}
+$("go").onclick=async()=>{
+  try{
+    if(running){running=false;awake(false);await stop();$("go").textContent="Sunana shuru karein";return;}
+    list=segments(+$("para").value);seg=from=0;tries={};running=true;draw();awake(true);
+    $("go").textContent="Rokein";$("msg").textContent="Parhein…";await start();
+  }catch(e){running=false;$("msg").textContent="Mic nahi chala: "+e.message;}
+};
+$("ok").onclick=async()=>{
+  busy=true;await stop();$("fix").hidden=$("ok").hidden=true;
+  if(from+1<list[seg].length){from++;busy=false;await start();}else await next();
+};
+$("vib").onclick=alarm;document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)halt();});
+$("dl").onclick=download;$("del").onclick=remove;$("rec").onclick=record;
+init().catch(e=>$("msg").textContent="Load nahi hua: "+e.message);

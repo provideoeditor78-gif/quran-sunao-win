@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {step,goodAudio} from "../src/logic.js";
+import {P} from "../src/paras.js";
+const {ayahs}=JSON.parse(readFileSync("node_modules/@tilawa/core/assets/ref-v3.json"));
+assert.equal(ayahs.length,6236,"ayah count");
+assert.equal(new Set(ayahs.map(x=>x.s)).size,114,"surah count");
+ayahs.forEach((x,i)=>{
+  const p=ayahs[i-1];
+  assert(p&&p.s===x.s?x.a===p.a+1:x.a===1&&x.s===(p?.s??0)+1,`order ${x.s}:${x.a}`);
+  assert(x.w.length&&x.w.every(w=>/[\u0621-\u064A\u0671]/.test(w)),`words ${x.s}:${x.a}`);
+});
+const at=P.map(([s,a])=>ayahs.findIndex(x=>x.s===s&&x.a===a));
+assert.equal(P.length,30);
+assert(at[0]===0&&at.every((v,i)=>v>=0&&(!i||v>at[i-1])),"para order");
+assert.deepEqual(step(-1,0),{missed:null,at:0},"correct word");
+assert.equal(step(5,7).missed,null,"small gap tolerated");
+assert.equal(step(5,9).missed,6,"skipped words");
+assert.equal(step(5,30).missed,6,"skipped ayah");
+assert.deepEqual(step(9,4),{missed:null,at:9},"repeat / going back");
+assert(goodAudio({status:200,data:"SUQz"+"A".repeat(2000)}));
+for(const bad of [null,{status:404,data:""},{status:200,data:"<html>"+"a".repeat(2000)},{status:200,data:"SUQz"}])assert(!goodAudio(bad),"corrupt audio");
+console.log("Data tests pass: 114 surah, 6236 ayat, 30 para");

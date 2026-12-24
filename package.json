@@ -1,0 +1,37 @@
+{
+ "name": "quran-sunao",
+ "private": true,
+ "type": "module",
+ "scripts": {
+  "assets": "node scripts/assets.mjs",
+  "build": "node scripts/test.mjs && vite build",
+  "test": "node scripts/test.mjs",
+  "capacitor:sync:after": "node scripts/version.mjs"
+ },
+ "dependencies": {
+  "@capacitor-community/keep-awake": "7.1.0",
+  "@fontsource/amiri-quran": "5.2.5",
+  "@capacitor/android": "7.4.3",
+  "@capacitor/core": "7.4.3",
+  "@tilawa/core": "2.3.0",
+  "onnxruntime-web": "1.30.0"
+ },
+ "devDependencies": {
+  "@capacitor/cli": "7.4.3",
+  "vite": "6.3.5"
+ },
+ "version": "6.0.0",
+ "main": "electron/main.cjs",
+ "description": "Quran Sunao",
+ "build": {
+  "appId": "com.asad.quransunao",
+  "productName": "Quran Sunao",
+  "directories": {
+   "output": "release"
+  },
+  "files": [
+   "electron/**",
+   "dist/**"
+  ]
+ }
+}
