@@ -26,11 +26,19 @@ async function download(){
   }catch(e){$("msg").textContent="Download ruk gaya, dobara dabayein. "+e.message;}
   loading=false;$("dl").textContent=label;$("del").disabled=false;
 }
-async function play(x){
+async function play(x,word,count){
   const r=await (await caches.open("qari")).match(audioKey(x));
   if(!r&&/Android/.test(navigator.userAgent)){$("msg").textContent+=" (Is para ki awaaz download nahi hui.)";return;}
-  const a=new Audio(r?await r.text():"/husary/"+audioKey(x).slice(6));
-  await new Promise(done=>{a.onended=a.onerror=done;a.play().catch(done);});
+  try{
+    const blob=await (await fetch(r?await r.text():"/husary/"+audioKey(x).slice(6))).blob();
+    const a=new Audio(URL.createObjectURL(blob));
+    await new Promise((ok,no)=>{a.onloadedmetadata=ok;a.onerror=no;});
+    // ayat ki audio mein har lafz ka waqt nahi hota, is liye andaaza
+    const t=a.duration/x.w.length,begin=Math.max(0,(word-1)*t-.3),stopAt=Math.min(a.duration,(word-1+count)*t+.5);
+    a.currentTime=begin;await a.play();
+    await new Promise(done=>{a.onended=done;setTimeout(()=>{a.pause();done();},(stopAt-begin)*1000);});
+    URL.revokeObjectURL(a.src);
+  }catch{$("msg").textContent+=" (Awaaz nahi chali.)";}
 }
 async function remove(){
   if(!confirm("Is para ki awaaz delete karein?"))return;
@@ -43,11 +51,6 @@ async function halt(e){
   running=false;busy=false;awake(false);await stop().catch(()=>{});
   $("go").textContent="Sunana shuru karein";$("level").value=0;
   $("msg").textContent=e?"Mic ruk gaya: "+(e.reason==="denied"?"Settings mein mic ki ijazat dein.":e.message):"Ruk gaya.";
-}
-function alarm(){
-  if(/Android/.test(navigator.userAgent))return navigator.vibrate(600);
-  const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.frequency.value=440;o.start();o.stop(c.currentTime+.35);o.onended=()=>c.close();
-  document.body.style.background="#b3261e";setTimeout(()=>document.body.style.background="",800);
 }
 // laptop mic: chuna hua device istemal karo, aur dheemi awaaz ko tez karo
 const md=navigator.mediaDevices,gum=md.getUserMedia.bind(md),phone=/Android/.test(navigator.userAgent);
@@ -94,7 +97,7 @@ function record(){
 const $=id=>document.getElementById(id);
 for(let i=1;i<=30;i++)$("para").add(new Option("Para "+i,i-1));
 const base=location.origin+"/tilawa/";
-let ayahs,engine,list,seg=0,from=0,mic,unsub,busy=false,running=false,tries={},target=null;
+let ayahs,engine,list,seg=0,from=0,mic,unsub,busy=false,running=false,tries={},resume=1;
 const key=l=>`${l.surah}:${l.ayah}:${l.word}`;
 const span=(s,a,i)=>document.getElementById(`${s}:${a}:${i+1}`);
 
@@ -154,6 +157,8 @@ async function start(){
   const flat=g.flatMap(x=>x.w.map((_,i)=>({surah:x.s,ayah:x.a,word:i+1})));
   let at=flat.findIndex(w=>w.ayah===g[from].a)-1;
   let painted=Math.max(0,at+1);
+  // luqma beech ayat se ho to us se pehle ke lafz ghalti na ginein
+  const first=resume,firstAyah=g[from].a;resume=1;at+=first-1;
   const session=engine.startMemorization({surah:g[0].s,fromAyah:g[from].a,toAyah:last.a},{confirm:{after:"next-word"},pronunciation:$("zz").checked&&{classes:["short_vowel","missing_shadda"]}});
   unsub=session.subscribe(async e=>{
     if(busy)return;
@@ -162,6 +167,7 @@ async function start(){
       if(l.surah!==g[0].s)return;
       const now=flat.findIndex(w=>w.ayah===l.ayah&&w.word===l.word);
       $("heard").textContent=`App ne suna: ayat ${l.ayah}, lafz ${l.word}`;
+      if(l.word>3)delete tries[`${l.surah}:${l.ayah}`];
       const r=step(at,now);
       if(r.missed!==null){const missed=flat[r.missed];await wrong(missed,missed.ayah<l.ayah?"skipped_passage":"omitted_word");return;}
       at=r.at;
@@ -169,7 +175,7 @@ async function start(){
       if(now>=0)span(l.surah,l.ayah,l.word-1)?.scrollIntoView({block:"nearest"});
       mark(`${seg}:${g.findIndex(x=>x.a===l.ayah)}`);
       if(l.ayah===last.a&&l.word===last.w.length)await next();
-    }else if(e.type==="checker"&&(e.state==="confirmed"||e.due))await wrong(e.location,e.errorClass);
+    }else if(e.type==="checker"&&(e.state==="confirmed"||e.due)){if(e.location.ayah===firstAyah&&e.location.word<first)return;await wrong(e.location,e.errorClass);}
   });
   let heardAt=0;
   session.onAudio(pcm=>{if(Date.now()-heardAt<500)return;heardAt=Date.now();$("level").value=Math.min(1,Math.max(...pcm.map(Math.abs))*3);});
@@ -178,22 +184,18 @@ async function start(){
   mic=m;
 }
 async function wrong(l,kind){
-  const i=list[seg].findIndex(x=>x.a===l.ayah); if(i<0)return;
-  busy=true;target=key(l);from=i;tries[target]=(tries[target]||0)+1;
-  alarm();
-  log(list[seg][i],l.word);
-  navigator.vibrate(tries[target]>1?[300,150,300]:400);
-  await stop();
-  if(tries[target]>1){
-    const x=list[seg][i];
-    $("fix").innerHTML=x.w.map((w,n)=>n+1===l.word?`<mark>${w}</mark>`:w).join(" ");$("fix").hidden=false;
-    span(x.s,x.a,l.word-1)?.classList.add("bad");
-    $("msg").textContent="Sahi lafz highlight hai. Ayat dobara parhein.";
-  }else $("msg").textContent="Ghalti hui. Yeh ayat dobara parhein.";
-  if(kind==="omitted_word")$("msg").textContent+=" (Lafz chhoot gaya.)";
-  if(kind==="skipped_passage")$("msg").textContent+=" (Ayat ya hissa chhoot gaya.)";
-  if(kind==="short_vowel"||kind==="missing_shadda")$("msg").textContent+=" (Zabar, zer, pesh ya shadd check karein.)";
-  if(tries[target]>1)await play(list[seg][i]);
+  const g=list[seg],i=g.findIndex(x=>x.a===l.ayah); if(i<0)return;
+  busy=true;const k=`${l.surah}:${l.ayah}`,n=tries[k]=(tries[k]||0)+1;
+  log(g[i],l.word);await stop();
+  // nayi ayat ke shuru mein pehli ghalti: pichli ayat se; warna isi ayat se
+  const back=n===1&&l.word<=2&&i>0,at=back?i-1:i,x=g[at];
+  const word=n===1||l.word<=2?1:l.word;
+  from=at;resume=word;
+  const words=x.w.slice(word-1,word+3);
+  $("fix").textContent=words.join(" ")+" …";$("fix").hidden=false;
+  if(n>1)span(l.surah,l.ayah,l.word-1)?.classList.add("bad");
+  $("msg").textContent=back?"Pichli ayat se parhein.":word>1?"Yahan se parhein.":"Is ayat ko shuru se parhein.";
+  await play(x,word,words.length);
   $("ok").hidden=false;
   busy=false; if(running)await start().catch(halt);
 }
@@ -213,7 +215,7 @@ $("ok").onclick=async()=>{
   busy=true;await stop();$("fix").hidden=$("ok").hidden=true;
   if(from+1<list[seg].length){from++;busy=false;await start();}else await next();
 };
-$("vib").onclick=alarm;document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)halt();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&running)halt();});
 $("para").onchange=()=>{if(running)$("go").onclick();fill();draw();};
 $("start").onchange=()=>{if(running)$("go").onclick();pick();};
 $("text").onclick=e=>{const el=e.target.closest("[data-v]");if(el&&!running){mark(el.dataset.v);pick();}};$("hifz").onchange=()=>$("text").classList.toggle("hide",$("hifz").checked);
